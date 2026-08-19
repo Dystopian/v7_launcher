@@ -1,18 +1,17 @@
 <html>
 <head>
-<title>v7 ArmA Launcher 3.3</title>
-<!-- !!! ID is used in code !!! -->
+<title>v7 Arma Launcher 4.0</title>
 <HTA:APPLICATION
-	ID="v7_ArmA_LauncherID"
-	applicationName="ArmA Launcher"
+	applicationName="v7ArmaLauncher"
 	scroll="no"
 	border="thin"
 	maximizeButton="yes"
 	minimizeButton="yes"
 	singleInstance="yes"
 	icon="v7.ico"
+	ID="v7_Arma_LauncherID" <!-- если изменить здесь, то изменить и ниже -->
 >
-</head>
+<SCRIPT Language="VBScript">Set thisApp = v7_Arma_LauncherID</SCRIPT>
 
 <SCRIPT Language="VBScript">
 	Option Explicit
@@ -22,7 +21,7 @@
 	Dim optionsFile ' файл с настройками
 	Dim Mods, EMods, Deps, Opts, Desc, Visible, Checked ' БД модов
 	Dim WshShell, fso, f ' дескриптор файла
-	Dim strEXE, strMods ' строки запуска гамы
+	Dim strEXE, strMods, strKeysFolders ' строки запуска гамы
 	Dim regEx ' регулярка, которой будем проверять че-нибудь
 	Dim isStarting ' пока идет старт игры, = true
 	Dim oldModSum ' число в строке ввода
@@ -30,14 +29,22 @@
 	Dim subFolderMode ' режим работы в подпапке
 	Dim modPrefix ' префикс модов для режима работы в подпапке
 	Dim Options ' опции в нижней части окна
-	Dim isServer ' = true если сервер
+	Dim UserOptions, UserOptionsIndex ' динамические опции
+	Dim isServer ' определяет будет ли сервер обновлять код в инете
 	Dim HTTP_code, HTTP_last ' объект открытия страниц в инете, для запроса/отправки кода и проверки надо ли обновляться
+	Dim extArgs, commandLine ' аргументы, переданные ланчеру, передадим в игру
+	Dim exeValues
+	exeValues = Array("arma3_x64.exe", "arma3server_x64.exe", "arma3diag_x64.exe", "arma3profiling_x64.exe")
 	Const URL_code_get = ""
 	Const URL_code_set = ""
 	Const URL_last_get = ""
-	Const AdminComputerName = "ADMIN"
-	Dim extArgs ' аргументы, переданные ланчеру, передадим в игру
-	Dim is64 ' true если винда 64-битная
+	Const URL_last_DoH_AAAA = ""
+	Const ForReading = 1
+	Const ForWriting = 2
+	Const ForAppending = 8
+	Const TristateFalse = 0 ' Opens the file as ASCII
+	Const TristateTrue = -1 ' Opens the file as Unicode
+	Const TristateUseDefault = -2 ' Opens the file using the system default
 
 	Sub Window_onLoad
 		' start from TotalCmd with right mouse double click causes error on "window.resizeTo" if timeout ~< 60
@@ -46,23 +53,22 @@
 
 	Sub Main
 		window.clearTimeout(idTimer)
-		Dim width, height
-		Dim s, a, i ' временные переменные
-		Dim args ' аргументы скрипта
-		width = 800
-		height = 600
+		idTimer = 0
 
+		Dim s, a, i ' временные переменные
+
+		Dim width, height
+		width = 800
+		height = 550
 		window.resizeTo width, height
 		window.moveTo (screen.width - width) / 2, (screen.height - height) / 2
 
 		Set WshShell = CreateObject("WScript.Shell")
 		Set fso = CreateObject("Scripting.FileSystemObject")
 		Set regEx = New RegExp
-		Set HTTP_code = CreateObject("MSXML2.XMLHTTP.3.0")
-		Set HTTP_last = CreateObject("MSXML2.XMLHTTP.3.0")
+		Set HTTP_code = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+		Set HTTP_last = CreateObject("MSXML2.ServerXMLHTTP.6.0")
 		isStarting = False
-		oldModSum = ""
-		is64 = "AMD64" = WshShell.ExpandEnvironmentStrings("%PROCESSOR_ARCHITEW6432%")
 
 		DBFILE = "descript.ion"
 		GoToScriptDirectory
@@ -76,21 +82,7 @@
 			WshShell.CurrentDirectory = WshShell.CurrentDirectory & "\.."
 		End If
 
-		password_desc.style.visibility = "hidden"
-		password.style.visibility = "hidden"
-
-		If fso.FileExists("arma3.exe") Then
-			isServer = False
-			headless_label.InnerHTML = ""
-			password_desc.InnerHTML = ""
-			password.size = 1
-		ElseIf fso.FileExists("arma3server.exe") Then
-			isServer = True
-		Else
-			isServer = ""
-		End If
-
-		optionsFile = WshShell.ExpandEnvironmentStrings("%APPDATA%") & "\v7ArmALauncher.ini"
+		optionsFile = WshShell.ExpandEnvironmentStrings("%APPDATA%") & "\" & thisApp.applicationName & ".ini"
 
 			' ключом для всех этих БД является имя мода
 		Set Mods = CreateObject("Scripting.Dictionary") ' имя мода (каталог, если в корне игры, и полный/относительный путь, в ином случае)
@@ -103,7 +95,7 @@
 		Set Checked = CreateObject("Scripting.Dictionary") ' отмеченные галкой выбора
 
 		If Not fso.FileExists(DBFILE) Then
-			msgbox DBFILE & " not found"
+			MsgBox DBFILE & " not found"
 		Else
 			' имя(путь) (если содержит пробелы - в кавычках), требуемые моды, опции мода, описание
 			regEx.Pattern = "(""[^""]+""|[^ ]+) (?:\{([^\}]*)\})? *(?:\[([^\]]*)\])? *(.*)?"
@@ -124,7 +116,7 @@
 							Mods.Add i, modPrefix & i
 						End If
 					Else
-						msgbox """" & s & """ no regex"
+						MsgBox """" & s & """ no regex"
 					End If
 				End If
 			Loop
@@ -136,7 +128,7 @@
 		End If
 
 		If subFolderMode And fso.FileExists(modPrefix & "found_addons.txt") Then
-			Set f = fso.OpenTextFile(modPrefix & "found_addons.txt")
+			Set f = fso.OpenTextFile(modPrefix & "found_addons.txt", , , TristateTrue) ' force Unicode UTF-16 LE
 			Do Until f.AtEndOfStream
 				s = f.ReadLine
 				a = f.ReadLine
@@ -165,11 +157,11 @@
 		Colors(0) = "lightcyan"
 		Colors(1) = "cornsilk"
 		currentColor = 0
-		Dim HTMLTable ' исх. текст таблицы модов
-		HTMLTable = "<table align='center' border=0 cellspacing=5 cellpadding=0 style='padding-left:5;padding-right:5'>"
+		Dim RawHTML ' исх. текст таблицы модов
+		RawHTML = "<table align='center' border=0 cellspacing=5 cellpadding=0 style='padding-left:5;padding-right:5'>"
 		a = 1	' значение "Num" каждого видимого мода
 		For Each i In Mods.Keys
-			If Not ModHasOption(i, "with:") And Not ModHasOption(i, "dont_show") Then
+			If Not ModHasOption(i, "with:") And Not ModHasOption(i, "dont_show") And Not ModHasOption(i, "personal") Then
 				Visible.Add i, a
 				a = a * 2
 				If EMods.Exists(i) Then
@@ -177,75 +169,263 @@
 				Else
 					s = ""
 				End If
+				Dim shortDesc
+				If Len(Desc(i)) <= 50 Then
+					shortDesc = Desc(i)
+				Else
+					shortDesc = Left(Desc(i), 50) & "..."
+				End If
 				' в таблице чекбоксы имеют id = имени мода, например:
 				'<label for='_new'><tr bgcolor='cyan'><td><input id='_new' type='checkbox' onclick='ModOnClick'>new</td><td>Descr</td></tr></label>
-				HTMLTable = HTMLTable & _
+				RawHTML = RawHTML & _
 					"<label for='" & i & "'><tr bgcolor='"& Colors(currentColor) & "'>" & _
 					"<td><input id='" & i & "' type='checkbox' onclick='ModOnClick'>" & s & i & "</td>" & _
-					"<td>" & Desc(i) & "</td>" & _
+					"<td title='" & Desc(i) & "'>" & shortDesc & "</td>" & _
 					"<td>" & Visible(i) & "</td>" & _
 					"</tr></label>"
 				currentColor = 1 - currentColor
 			End If
 		Next
-		HTMLTable = HTMLTable & "</table>"
-		ModsTable.InnerHTML = HTMLTable
+		RawHTML = RawHTML & "</table>"
+		ModsTable.InnerHTML = RawHTML
 		' пройдемся по модам в таблице в поисках дефолтно-отмечаемых
 		For Each i In Visible.Keys
 			If Not ModHasOption(i, "not_default") And Not ModHasOption(i, "if_exist") Then
-				ModCheck(i)
+				ModCheck i
 			End If
 		Next
-
-		If AdminComputerName = WshShell.ExpandEnvironmentStrings("%ComputerName%") Then
-			filePatching_label.style.visibility = "visible"
-		End If
 
 		Set Options = CreateObject("Scripting.Dictionary")
 		' значение: регулярка, дефолтное значение, является ли аргументом для arma
 		Options.Add "startBefore", Array(".*", "", false)
-		'Options.Add "cpuCount", Array("[0-8]", "0", true)
-		'Options.Add "exThreads", Array("0|1|3|5|7", "0", true)
-		'Options.Add "maxMem", Array("0|768|1024|2047|4096|8192|16384|32768", "0", true)
 		Options.Add "Priority", Array("0|-?[12]", "0", false)
 		Options.Add "showScriptErrors", Array("[01]", "0", true)
 		Options.Add "nologs", Array("[01]", "1", true)
-		If is64 Then
-			s = "1"
-		Else
-			s = "0"
-		End If
-		Options.Add "x64", Array("[01]", s, false)
-		Options.Add "filePatching", Array("[01]", "0", true)
+		Options.Add "exe", Array("[0-3]", "0", false)
+		Options.Add "headless", Array("[01]", "0", false)
+		Options.Add "password", Array(".*", "", false)
+
+		Set UserOptions = CreateObject("Scripting.Dictionary")
+		UserOptionsIndex = 0
+
+		' заполняем таблицу модов
+		RawHTML = ""
+		For Each i In Mods.Keys
+			If ModHasOption(i, "personal") Then
+				a = Split(Desc(i), " - ", 2)
+				If UBound(a) - LBound(a) = 0 Then
+				    s = a(0)
+				Else
+				    s = a(1)
+				End If
+				RawHTML = RawHTML _
+					& "<input id='" & i & "' type='checkbox' onclick='ModOnClick' title='" & s & "'>" _
+					& "<label for='" & i & "'><span title='" & s & "'>" & a(0) & "</span></label>"
+				If ModHasOption(i, "not_default") Then
+					s = "0"
+				Else
+					s = "1"
+				End If
+				Options.Add i, Array("[01]", s, false)
+			End If
+		Next
+		UserModsTable.InnerHTML = RawHTML
 
 		For Each s In Options.Keys
-			Call SetHTMLValue(s, Options(s)(1))
+			SetHTMLValue s, Options(s)(1)
 		Next
 		LoadOptions
 
-		If "String" <> TypeName(isServer) And "" <> URL_code_get Then
-			If Not isServer Then
-				HTTP_code.open "GET", URL_code_get & fso.GetTempName
-				HTTP_code.onreadystatechange = GetRef("onreadyHTTP_code")
-				code_status.InnerHTML = "--"
-				code_status.title = "Code checking..."
-				HTTP_code.send
+		' вытаскиваем из командной строки настройки
+		commandLine = thisApp.commandLine
+		extArgs = Mid(commandLine, 1 + InStr(2, commandLine, """", vbBinaryCompare))
+		' настройки грузятся в порядке добавления Options !!!
+		For Each s In Options.Keys
+			regEx.Pattern = "^\s+" & s & "=(""[^""]*""|\S*)"
+			Set a = regEx.Execute(extArgs)
+			If a.Count > 0 Then
+				extArgs = regEx.Replace(extArgs, "")
+				' MsgBox "extArgs=" & extArgs & " s=" & s & " sm=" & a(0).SubMatches(0)
+				SetHTMLValue s, Replace(a(0).SubMatches(0), """", "")
 			End If
+		Next
+
+		isServer = fso.FileExists("ds")
+
+		' вытаскиваем из командной строки сумму
+		oldModSum = ModSum.value
+		s = "ModSum"
+		regEx.Pattern = "^\s+" & s & "=(\S*)"
+		Set a = regEx.Execute(extArgs)
+		If a.Count > 0 Then
+			extArgs = regEx.Replace(extArgs, "")
+			ModSum.value = a(0).SubMatches(0)
+			ModSum_Change
+		ElseIf Not isServer And URL_code_get <> "" Then
+			' запрашиваем сумму у сервера
+			HTTP_code.open "GET", URL_code_get & fso.GetTempName, True
+			HTTP_code.onreadystatechange = GetRef("onreadyHTTP_code")
+			code_status.InnerHTML = "--"
+			code_status.title = "Code checking..."
+			HTTP_code.send
 		End If
 
-		extArgs = Mid(v7_ArmA_LauncherID.commandLine, 1 + InStr(2, v7_ArmA_LauncherID.commandLine, """", vbBinaryCompare))
-		regEx.Pattern = "^\s+start"
+		' вытаскиваем из командной строки параметр start
+		regEx.Pattern = "^\s+start(?=\s|$)"
 		If regEx.Test(extArgs) Then
 			extArgs = regEx.Replace(extArgs, "")
 			Launch
 		End If
 
-		If "" <> URL_last_get Then
-			HTTP_last.open "GET", URL_last_get & fso.GetTempName
+		' запрашиваем у сервера штамп последнего обновления
+		If URL_last_get <> "" Then
+			HTTP_last.open "GET", URL_last_get & fso.GetTempName, True
 			HTTP_last.onreadystatechange = GetRef("onreadyHTTP_last")
 			idUpdate.value = "Checking..."
 			HTTP_last.send
+		ElseIf URL_last_DoH_AAAA <> "" Then
+			HTTP_last.open "GET", URL_last_DoH_AAAA, True
+			HTTP_last.setRequestHeader "accept", "application/dns-json" ' for cloudflare
+			HTTP_last.onreadystatechange = GetRef("onreadyHTTP_last_DoH_AAAA")
+			idUpdate.value = "Checking..."
+			HTTP_last.send
 		End If
+	End Sub
+
+	Sub Launch
+		' запускается при нажатии на кнопку запуска игры
+		If isStarting Then
+			MsgBox "Already starting"
+			Exit Sub
+		End If
+		isStarting = True
+		idStartButton.Disabled = True
+		ModSum.ReadOnly = True
+
+		Dim s, i, StartPriorities
+		' параметры для команды start
+		StartPriorities = Array("low", "belownormal", "normal", "abovenormal", "high")
+
+		strEXE = exeValues(GetHTMLValue("exe"))
+		strKeysFolders = ""
+
+		If isServer Or GetHTMLValue("exe") = 1 Then ' server
+			If headless.checked Then
+				strEXE = strEXE & " -client -profiles=_hcprofiles -client -connect=127.0.0.1 -password=" & password.value
+			Else
+				strEXE = strEXE & " -server -profiles=_profiles -config=server.cfg -loadMissionToMemory"
+				If fso.FolderExists("@servermod\addons") Then
+					strEXE = strEXE & " -servermod=@servermod"
+				End If
+				If isServer And URL_code_set <> "" Then
+					HTTP_code.open "GET", URL_code_set & ModSum.value & "&rand=" & fso.GetTempName, True
+					HTTP_code.onreadystatechange = GetRef("onreadyHTTP_code")
+					code_status.InnerHTML = "--"
+					code_status.title = "Code " & ModSum.value & " uploading..."
+					HTTP_code.send
+				End If
+				For Each i In Mods.Keys
+					If ModHasOption(i, "personal") Then AddModAndDepsToString i ' just for strKeysFolders
+				Next
+			End If
+		End If
+
+		strEXE = strEXE & " -nosplash -world=empty -skipIntro -noPause"
+		strEXE = "cmd /c start """" /" & StartPriorities(2+CInt(GetHTMLValue("Priority"))) & " " & strEXE
+		strMods = ""
+		' сначала пройдемся по всем отмеченным модам
+		For Each i In Mods.Keys
+			If Checked.Exists(i) Then AddModAndDepsToString i
+		Next
+		' потом по модам с опцией with:
+		AddModsWith_with
+		If fso.FolderExists("R:\@_RAM") Then strMods = strMods & ";" & "R:\@_RAM"
+		strEXE = strEXE & GetOptionsString
+		' моды в кавычки на случай пробелов
+		If strMods <> "" Then strMods = " ""-mod=" & Mid(strMods, 2) & """"
+		If isServer Or GetHTMLValue("exe") = 1 Then
+			If strKeysFolders <> "" Then strKeysFolders = " ""-keysFolder=v7\keys;" & Mid(strKeysFolders, 2) & """"
+		Else
+			strKeysFolders = ""
+		End If
+
+		s = GetHTMLValue("startBefore")
+		If s <> "" Then
+			If LCase("msg ") = LCase(Left(s,4)) Then
+				MsgBox Mid(s,5)
+			Else
+				WshShell.Run s, , True
+			End If
+		End IF
+		' MsgBox strEXE & strMods & strKeysFolders & extArgs
+		WshShell.Run strEXE & strMods & strKeysFolders & extArgs, , True
+		idTimer = window.setTimeout("Launch_finished", 10000, "VBScript")
+		' Launch_finished
+		'myQuit
+	End Sub
+
+	Sub Launch_finished
+		' запускается из функции Launch
+		window.clearTimeout(idTimer)
+		idTimer = 0
+		ModSum.ReadOnly = False
+		idStartButton.Disabled = False
+		isStarting = False
+	End Sub
+
+	Function Pad_4_Zeros(n)
+		Pad_4_Zeros = Right("0000" & n, 4)
+	End Function
+	Function Split_Pad_Join(s, delim)
+		Dim out, i
+		out = ""
+		For Each i In Split(s, delim)
+			out = out & ":" & Pad_4_Zeros(i)
+		Next
+		Split_Pad_Join = Right(out, Len(out) - 1)
+	End Function
+
+	Sub onreadyHTTP_last_DoH_AAAA
+		If HTTP_last.readyState <> 4 Then Exit Sub
+		If HTTP_last.status <> 200 Then
+			idUpdate.value = "ERROR HTTP"
+			idUpdate.title = "HTTP_last.status=" & HTTP_last.status & " text=" & HTTP_last.statusText
+			If HTTP_last.status = 12029 Then idUpdate.title = idUpdate.title & " - check firewall"
+			Exit Sub
+		End If
+		Dim http, a
+		http = HTTP_last.responseText
+		idUpdate.title = "HTTP_last.responseText=" & Left(http, 400)
+		' 2026:312::2:18:152:405 2026:312:1::2:18:152:405 2026:312:8:9:2:18:152:405
+		regEx.Pattern = """data"":""(\d{4}):(\d{3,4}):((\d{1,4}):(\d{1,4}))?:(\d:\d{1,4}:\d{1,4}:\d{1,4})"""
+		Set a = regEx.Execute(http)
+		If a.Count <= 0 Then
+			idUpdate.value = "ERROR data"
+			Exit Sub
+		End If
+		If fso.FileExists(modPrefix & "last") Then
+			Dim year, day, minute, second, lastTimeStamp, serverTimeStamp
+			year = a(0).SubMatches(0)
+			day = Pad_4_Zeros(a(0).SubMatches(1))
+			minute = Pad_4_Zeros(a(0).SubMatches(3)) ' can be empty
+			second = Pad_4_Zeros(a(0).SubMatches(4)) ' can be empty
+			serverTimeStamp = year & ":" & day & ":" & minute & ":" & second
+			Set f = fso.OpenTextFile(modPrefix & "last")
+			lastTimeStamp = f.ReadLine
+			f.Close
+			If lastTimeStamp = serverTimeStamp  Then
+				Dim localVersion, serverVersion
+				localVersion = fso.GetFileVersion("arma3_x64.exe")
+				serverVersion = Split_Pad_Join(a(0).SubMatches(5), ":")
+				If serverVersion = Split_Pad_Join(localVersion, ".") Then
+					idUpdate.value = "No updates :)"
+				Else
+					idUpdate.value = localVersion
+				End If
+				Exit Sub
+			End If
+		End If
+		UpdateBlink
 	End Sub
 
 	Sub onreadyHTTP_last
@@ -256,10 +436,28 @@
 			idUpdate.title = "HTTP_last.status=" & HTTP_last.status
 			Exit Sub
 		End If
+		Dim http
+		http = HTTP_last.responseText
+		idUpdate.title = "HTTP_last.responseText=" & Left(http, 50)
 		If fso.FileExists(modPrefix & "last") Then
-			If HTTP_last.responseText = fso.OpenTextFile(modPrefix & "last").ReadAll Then
-				idUpdate.value = "No updates :)"
-				idUpdate.title = "HTTP_last.responseText=" & Left(HTTP_last.responseText, 30)
+			Dim lastTimeStamp, serverTimeStamp
+			Set f = fso.OpenTextFile(modPrefix & "last")
+			lastTimeStamp = f.ReadLine & vbNewLine & f.ReadLine
+			f.Close
+			Dim versionPos
+			' http = fso.OpenTextFile(modPrefix & "last").ReadAll
+			versionPos = InStrRev(http, vbNewLine, Len(http)-1)
+			serverTimeStamp = Left(http, versionPos - 1)
+			If lastTimeStamp = serverTimeStamp  Then
+				Dim localVersion, serverVersion
+				localVersion = fso.GetFileVersion("arma3_x64.exe")
+				serverVersion = Mid(http, versionPos + Len(vbNewLine))
+				serverVersion = Left(serverVersion, Len(serverVersion) - Len(vbNewLine))
+				If localVersion = serverVersion  Then
+					idUpdate.value = "No updates :)"
+				Else
+					idUpdate.value = localVersion
+				End If
 				Exit Sub
 			End If
 		End If
@@ -279,6 +477,14 @@
 			time = 300
 		End If
 		window.setTimeout "UpdateBlink", time, "VBScript"
+	End Sub
+
+	Sub GoToScriptDirectory
+		' меняет текущий каталог на каталог, где лежит скрипт
+		Dim path
+		path = document.location.href
+		path = fso.GetParentFolderName(UnEscape(Replace(Right(path, Len(path) - 8), "/", "\")))
+		WshShell.CurrentDirectory = path
 	End Sub
 
 	Function ModExists(m)
@@ -305,7 +511,7 @@
 	Function ModHasOption(m, opt)
 		' возвращает, есть ли у данного мода данная опция
 		Dim ret
-		'  dont_show  only_required  not_default  with:aaa,ddd,fff  if_exist
+		'  dont_show  only_required  not_default  with:aaa,ddd,fff  if_exist personal
 		If InStr(1, Opts(m), opt, vbTextCompare) Then
 			ret = True
 		Else
@@ -330,9 +536,9 @@
 	Sub ModOnClick
 		' запускается при нажатии на галку любого мода
 		If window.event.srcelement.checked Then
-			ModCheck(window.event.srcelement.id)
+			ModCheck window.event.srcelement.id
 		Else
-			ModUnCheck(window.event.srcelement.id)
+			ModUnCheck window.event.srcelement.id
 		End If
 	End Sub
 
@@ -341,12 +547,13 @@
 		Dim i
 		If Not Checked.Exists(m) Then Checked.Add m, Null
 		document.getElementById(m).checked = True
+		If ModHasOption(m, "personal") Then Exit Sub
 		' менять значение суммы будем только, если текущий мод в нее не включен
-		'используем побитовое И
+		' используем побитовое И
 		If (CLng(Visible(m)) And CLng(ModSum.value)) = 0 Then ModSum.value = CLng(ModSum.value) + CLng(Visible(m))
 		' включим все требуемые моды
 		For Each i In Visible.Keys
-			If IsModInList(Deps(m), i) And Not Checked.Exists(i) Then ModCheck(i)
+			If IsModInList(Deps(m), i) And Not Checked.Exists(i) Then ModCheck i
 		Next
 	End Sub
 
@@ -355,21 +562,20 @@
 		Dim i
 		If Checked.Exists(m) Then Checked.Remove m
 		document.getElementById(m).checked = False
+		If ModHasOption(m, "personal") Then Exit Sub
 		' менять значение суммы будем только, если текущий мод в нее включен
-		'используем побитовое И
+		' используем побитовое И
 		If (CLng(Visible(m)) And CLng(ModSum.value)) > 0 Then ModSum.value = CLng(ModSum.value) - CLng(Visible(m))
 		' выключим все зависимые моды
 		For Each i In Visible.Keys
-			If IsModInList(Deps(i), m) And Checked.Exists(i) Then ModUnCheck(i)
+			If IsModInList(Deps(i), m) And Checked.Exists(i) Then ModUnCheck i
 		Next
 	End Sub
 
 	Sub ModSum_KeyDown
 		' запускается при нажатии любой клавиши в поле ввода суммы-кода модов
 		If 13 = window.event.Keycode Then Exit Sub
-		If "" = oldModSum Then
-			' запомним старое значение
-			oldModSum = ModSum.value
+		If idTimer = 0 Then
 			idStartButton.Disabled = True
 		Else
 			window.clearTimeout(idTimer)
@@ -381,6 +587,7 @@
 		' запускается из функции ModSum_KeyDown с задержкой, чтобы KeyDown изменило поле ModSum
 		Dim i
 		window.clearTimeout(idTimer)
+		idTimer = 0
 		ModSum.ReadOnly = True
 		regEx.Pattern = "^[\d]+$"
 		' если новое значение не цифры, просто вернем старое
@@ -391,22 +598,23 @@
 			For Each i In Visible.Keys
 				'используем побитовое И
 				If (CLng(Visible(i)) And CLng(ModSum.value)) > 0 Then
-					If Not Checked.Exists(i) Then ModCheck(i)
+					If Not Checked.Exists(i) Then ModCheck i
 				Else
-					If Checked.Exists(i) Then ModUnCheck(i)
+					If Checked.Exists(i) Then ModUnCheck i
 				End If
 			Next
+			oldModSum = CLng(ModSum.value)
 		End If
-		oldModSum = ""
 		ModSum.ReadOnly = False
 		idStartButton.Disabled = False
 	End Sub
 
-	Sub AddModToString(path)
+	Sub AddModToString(m, path)
 		' проверяет, существует ли каталог мода, и добавляет его к строке модов
 		If IsModInList(strMods, path) Then Exit Sub
-		If Not fso.FolderExists(path) Then msgbox path & " added, but folder not found"
+		If Not fso.FolderExists(path) Then MsgBox m & " added, but folder " & path & " not found"
 		strMods = strMods & ";" & path
+		strKeysFolders = strKeysFolders & ";" & path & "\keys"
 	End Sub
 
 	Sub AddModAndDepsToString(m)
@@ -414,14 +622,14 @@
 		Dim dep
 		If Not Mods.Exists(m) Then
 			' если мода в базе нет, просто добавим его
-			AddModToString(modPrefix & m)
+			AddModToString m, modPrefix & m
 			Exit Sub
 		End If
 		' если мод в базе, вызовем рекурсию для всех зависимостей и добавим его самого
 		For Each dep In Split(Deps(m), ";")
-			AddModAndDepsToString(dep)
+			AddModAndDepsToString dep
 		Next
-		If Not ModHasOption(m, "only_required") Then AddModToString(Mods(m))
+		If Not ModHasOption(m, "only_required") Then AddModToString m, Mods(m)
 	End Sub
 
 	Sub AddModsWith_with
@@ -449,7 +657,7 @@
 							End If
 						End If
 					Next
-					If modAdded Then AddModAndDepsToString(m)
+					If modAdded Then AddModAndDepsToString m
 				End If
 			Next
 		Loop
@@ -457,105 +665,6 @@
 
 	Sub myQuit
 		window.close() : WScript.Quit
-	End Sub
-
-	Sub Launch
-		' запускается при нажатии на кнопку запуска игры
-		If isStarting Then
-			msgbox "Already starting"
-			Exit Sub
-		End If
-		isStarting = True
-		idStartButton.Disabled = True
-		ModSum.ReadOnly = True
-
-		Dim s, i, StartPriorities
-		' параметры для команды start
-		StartPriorities = Array("low", "belownormal", "normal", "abovenormal", "high")
-
-		If "String" = TypeName(isServer) Then
-			msgbox "exe not found"
-			myQuit
-		End If
-
-		' check if arma path is correct
-		If Not isServer Then
-			s = ""
-			On Error Resume Next
-			s = WshShell.RegRead("HKLM\SOFTWARE\bohemia interactive\arma 3\main")
-			On Error Goto 0
-			If s = "" Then
-				msgbox "reg key not found"
-			Else
-				If LCase(s) <> LCase(WshShell.CurrentDirectory) Then
-					msgbox "Wrong path!" & _
-						vbNewLine & "Registry path: " & s & _
-						vbNewLine & "Current path: " & WshShell.CurrentDirectory & _
-						vbNewLine & vbNewLine & vbNewLine & "Press Ctrl+C to copy this message"
-				End If
-			End If
-		End If
-
-		If 0 = GetHTMLValue("x64") Then
-			strEXE = ""
-		Else
-			strEXE = "_x64"
-		End If
-		If Not isServer Then
-			strEXE = "arma3" & strEXE & ".exe"
-		Else
-			If headless.checked Then
-				strEXE = "arma3server" & strEXE & ".exe ""-profiles=hcprofiles"" -client -connect=127.0.0.1 -password=" & password.value
-			Else
-				strEXE = "arma3server" & strEXE & ".exe ""-profiles=profiles"" -config=server.cfg -loadMissionToMemory"
-				If fso.FolderExists("servermod\addons") Then
-					strEXE = strEXE & " -servermod=servermod"
-				End If
-				If "" <> URL_code_set Then
-					HTTP_code.open "GET", URL_code_set & ModSum.value & "&rand=" & fso.GetTempName
-					HTTP_code.onreadystatechange = GetRef("onreadyHTTP_code")
-					code_status.InnerHTML = "--"
-					code_status.title = "Code " & ModSum.value & " uploading..."
-					HTTP_code.send
-				End If
-			End If
-		End If
-		strEXE = strEXE & " -nosplash -world=empty -skipIntro -noPause"
-		strEXE = "cmd /c start """" /" & StartPriorities(2+CInt(GetHTMLValue("Priority"))) & " " & strEXE
-		strMods = ""
-		' сначала пройдемся по всем отмеченным модам
-		For Each i In Mods.Keys
-			If Checked.Exists(i) Then AddModAndDepsToString(i)
-			If (i = "@pooter_enhanced_asr_ai" Or i = "@Vcom_AI") And Checked.Exists(i) Then strEXE = strEXE & " -filePatching"
-		Next
-		' потом по модам с опцией with:
-		AddModsWith_with
-		If fso.FolderExists("R:\@_RAM") Then strMods = strMods & ";" & "R:\@_RAM"
-		strEXE = strEXE & GetOptionsString
-		' моды в кавычки на случай пробелов
-		If ";" = Left(strMods, 1) Then strMods = " ""-mod=" & Mid(strMods, 2) & """"
-
-		s = GetHTMLValue("startBefore")
-		If s <> "" Then
-			If LCase("msg ") = LCase(Left(s,4)) Then
-				MsgBox Mid(s,5)
-			Else
-				WshShell.Run s, , True
-			End If
-		End IF
-		'msgbox strEXE & strMods & extArgs
-		WshShell.Run strEXE & strMods & extArgs, , True
-		idTimer = window.setTimeout("Launch_finished", 10000, "VBScript")
-		'Launch_finished
-		'myQuit
-	End Sub
-
-	Sub Launch_finished
-		' запускается из функции Launch
-		window.clearTimeout(idTimer)
-		ModSum.ReadOnly = False
-		idStartButton.Disabled = False
-		isStarting = False
 	End Sub
 
 	Sub onreadyHTTP_code
@@ -574,10 +683,7 @@
 			End If
 			code_status.title = "Code " & ModSum.value & " uploaded"
 		Else
-			If "" = oldModSum Then
-				oldModSum = ModSum.value
-				idStartButton.Disabled = True
-			End If
+			idStartButton.Disabled = True
 			ModSum.value = Left(HTTP_code.responseText, 9)
 			code_status.title = "server code = " & ModSum.value
 			ModSum_Change
@@ -594,28 +700,46 @@
 	Function GetHTMLValue(id)
 		' возвращает значение данного элемента (в т.ч. checkbox)
 		Dim ret
-		If "checkbox" <> document.getElementById(id).type Then
-			ret = document.getElementById(id).value
-		Else
+		If document.getElementById(id).type = "checkbox" Then
 			If document.getElementById(id).checked Then
 				ret = "1"
 			Else
 				ret = "0"
 			End If
+		ElseIf id = "exe" Then
+			Dim radio
+			For Each radio In document.getElementsByName(id)
+				If radio.checked Then
+					ret = radio.value
+					Exit For
+				End If
+			Next
+		Else
+			ret = document.getElementById(id).value
 		End If
 		GetHTMLValue = ret
 	End Function
 
 	Sub SetHTMLValue(id, val)
 		' устанавливает для данного элемента данное значение (в т.ч. checkbox)
-		If "checkbox" <> document.getElementById(id).type Then
-			document.getElementById(id).value = val
-		Else
+		If document.getElementById(id).type = "checkbox" Then
 			If "1" = val Then
 				document.getElementById(id).checked = True
+				If Mods.Exists(id) Then ModCheck id
 			Else
 				document.getElementById(id).checked = False
+				If Mods.Exists(id) Then ModUnCheck id
 			End If
+		ElseIf id = "exe" Then
+			Dim radio
+			For Each radio In document.getElementsByName(id)
+				If radio.value = val Then
+					radio.Click
+					Exit For
+				End If
+			Next
+		Else
+			document.getElementById(id).value = val
 		End If
 	End Sub
 
@@ -632,61 +756,64 @@
 				End If
 			End If
 		Next
+		For Each opt In UserOptions.Keys
+			If UserOptions(opt)(0) Then ret = ret & " " & UserOptions(opt)(1)
+		Next
 		GetOptionsString = ret
 	End Function
 
 	Sub SaveOnClick
 		' при нажатии кнопки "Сохранить"
-		Dim opt
+		Dim opt, i
 		Set f = fso.CreateTextFile(optionsFile, True)
 		f.WriteLine("[User]")
 		For Each opt In Options.Keys
 			f.WriteLine(opt & "=" & GetHTMLValue(opt))
+		Next
+		i = 0
+		For Each opt In UserOptions.Keys
+			f.WriteLine("uo" & i & "=" & (-1 * CInt(UserOptions(opt)(0))) & "," & UserOptions(opt)(1))
+			i = i + 1
 		Next
 		f.Close
 	End Sub
 
 	Sub LoadOptions
 		' загружает опции из файла
-		Dim s, a
+		Dim s, a, id
 		If Not fso.FileExists(optionsFile) Then Exit Sub
 		Set f = fso.OpenTextFile(optionsFile)
 		Do Until f.AtEndOfStream
 			s = f.ReadLine
 			a = Split(s, "=")
-			If 1 = UBound(a) Then
+			If UBound(a) >= 1 Then
 				If Options.Exists(a(0)) Then
 					regEx.Pattern = Options(a(0))(0)
 					If regEx.Test(a(1)) Then
-						Call SetHTMLValue(a(0), a(1))
+						SetHTMLValue a(0), a(1)
 					Else
-						Call SetHTMLValue(a(0), Options(a(0))(1))
+						SetHTMLValue a(0), Options(a(0))(1)
 					End If
+				ElseIf Left(a(0), 2) = "uo" Then ' uo1=1,-malloc=someMalloc
+					id = Mid(a(0),3)
+					UserOptions.Add UserOptionsIndex, Array(CBool(CInt(Left(a(1), 1))), Mid(s, 6 + Len(id)))
+					UserOptionsIndex = UserOptionsIndex + 1
 				End If
 			End If
 		Loop
 		f.Close
+		MakeUserOptionsTable
 	End Sub
 
 	Sub LoadOnClick
 		' при нажатии кнопки "Загрузить"
 		If Not fso.FileExists(optionsFile) Then
-			msgbox "save not found"
+			MsgBox "save not found"
 			Exit Sub
 		End If
+		UserOptions.RemoveAll
+		UserOptionsIndex = 0
 		LoadOptions
-	End Sub
-
-	Sub HeadlessOnClick
-		' при изменении галки Headless
-		If headless.checked Then
-			password_desc.style.visibility = "visible"
-			password.style.visibility = "visible"
-			password.focus
-		Else
-			password_desc.style.visibility = "hidden"
-			password.style.visibility = "hidden"
-		End If
 	End Sub
 
 	Sub UpdateOnClick
@@ -696,66 +823,100 @@
 		WshShell.Run """Download_from_inet.cmd"" launcher", , True
 	End Sub
 
-	Sub GoToScriptDirectory
-		' меняет текущий каталог на каталог, где лежит скрипт
-		Dim path
-		path = document.location.href
-		path = fso.GetParentFolderName(UnEscape(Replace(Right(path, Len(path) - 8), "/", "\")))
-		WshShell.CurrentDirectory = path
+	Sub NoModsOnClick
+		ModSum.value = 0
+		ModSum_Change
+	End Sub
+	Sub AllModsOnClick
+		ModSum.value = 2 ^ (1 + UBound(Visible.Keys)) - 1
+		ModSum_Change
+	End Sub
+
+	Sub exeOnClick
+		Dim radio
+		Set radio = window.event.srcElement
+		' If radio.checked Then
+		' 	startBefore.value = startBefore.value & "-" & radio.value
+		' End If
+		If radio.value = 1 Then ' server
+			headless.style.visibility = "visible"
+			headless_label.style.visibility = "visible"
+		Else
+			headless.style.visibility = "hidden"
+			headless_label.style.visibility = "hidden"
+		End If
+		HeadlessOnClick
+	End Sub
+
+	Sub HeadlessOnClick
+		If headless.checked And headless.style.visibility = "visible" Then
+			password_desc.style.visibility = "visible"
+			password.style.visibility = "visible"
+		Else
+			password_desc.style.visibility = "hidden"
+			password.style.visibility = "hidden"
+			' password.size = 1
+		End If
+	End Sub
+
+	Sub AddUserOptionOnClick
+		UserOptions.Add UserOptionsIndex, Array(false, "")
+		UserOptionsIndex = UserOptionsIndex + 1
+		MakeUserOptionsTable
+	End Sub
+	Sub DelUserOptionOnClick
+		UserOptions.Remove CLng(Mid(window.event.srcElement.id, 4)) ' uob1
+		MakeUserOptionsTable
+	End Sub
+	Sub UserOptionOnChange
+		Dim id
+		id = CLng(Mid(window.event.srcElement.id, 4)) ' uoc1 uot1
+		UserOptions.Item(id) = Array(document.getElementById("uoc" & id).checked, document.getElementById("uot" & id).value)
+	End Sub
+	Sub MakeUserOptionsTable
+		Dim RawHTML, oldHeight, i, checked
+		RawHTML = ""
+		oldHeight = UserOptionsTable.offsetHeight
+		For Each i In UserOptions.Keys
+			If RawHTML <> "" Then RawHTML = RawHTML & "<br />"
+			RawHTML = RawHTML _
+			& "<input id='uoc" & i & "' type='checkbox' onClick='UserOptionOnChange'>" _
+			& "<input id='uot" & i & "' type='text' size='100' onChange='UserOptionOnChange'>" _
+			& "<input id='uob" & i & "' type='button' value='  x  ' title='Remove' onClick='DelUserOptionOnClick'>"
+		Next
+		UserOptionsTable.InnerHTML = RawHTML
+		' html text default value must be encoded, use script
+		For Each i In UserOptions.Keys
+			' does not fire event
+			document.getElementById("uoc" & i).checked = UserOptions(i)(0)
+			document.getElementById("uot" & i).value = UserOptions(i)(1)
+		Next
+		window.resizeBy 0, UserOptionsTable.offsetHeight - oldHeight
 	End Sub
 </SCRIPT>
 
+</head>
+
 <body bgcolor="buttonface" onKeyDown="OnKeyDown">
-	<span id="ModsTable" style="overflow: auto; width: 770px; height: 400;"></span>
+	<span id="ModsTable" style="overflow: auto; width: 770px; height: 300px;"></span>
 	<br><br>
 	<div align="center">
+		<input type="button" value="    " title="No mods" onClick="NoModsOnClick">
+		<input type="button" value="*" title="All mods" onClick="AllModsOnClick">
 		<span id="code_status"></span>
-		<input type="text" value="0" maxlength="8" size="15" id="ModSum" onKeyDown="ModSum_KeyDown">
+		<input type="text" value="0" maxlength="8" size="15" id="ModSum" onKeyDown="ModSum_KeyDown" onChange="ModSum_KeyDown">
 		<input type="button" value="Start game" title="Start game" id="idStartButton" onClick="Launch">
-		<label for="headless" id="headless_label"><input id="headless" type="checkbox" onClick="HeadlessOnClick">Headless Client</label>
-		<span id="password_desc" title="Server password">pass:</span><input type="text" value="777" maxlength="200" size="10" id="password" title="Server password">
-		<input type="button" value="Update" title="Update" id="idUpdate" onClick="UpdateOnClick">
+		&nbsp;&nbsp;
+		<input type="button" value="Update" title="Update" id="idUpdate" onClick="UpdateOnClick" onContextMenu="window.clipboardData.setData 'Text', Me.title : window.event.returnValue = False">
 	</div>
 	<fieldset>
 		<legend>Personal settings</legend>
 		<div align="center">
 			Start before
-			<input type="text" value="" maxlength="2000" size="100" id="startBefore">
-			<input type="button" value="  X  " onClick="startBefore.value=''">
+			<input type="text" value="" maxlength="2000" size="60" id="startBefore">
+			<input type="button" value="  X  " title="Clear" onClick="startBefore.value=''">
 			<br />
-			<label for="x64"><input id="x64" type="checkbox">x64</label>
-			<!--cpuCount
-			<select id="cpuCount">
-				<option value=0>not set
-				<option value=1>1
-				<option value=2>2
-				<option value=3>3
-				<option value=4>4
-				<option value=5>5
-				<option value=6>6
-				<option value=7>7
-				<option value=8>8
-				<option value=9>9
-				<option value=10>10
-				<option value=11>11
-				<option value=12>12
-				<option value=13>13
-				<option value=14>14
-				<option value=15>15
-				<option value=16>16
-			</select>
-			--><!--maxMem
-			<select id="maxMem">
-				<option value=0>not set
-				<option value=768>768
-				<option value=1024>1024
-				<option value=2047>2047
-				<option value=4096>4096
-				<option value=8192>8192
-				<option value=16384>16384
-				<option value=32768>32768
-			</select>
-			-->Priority
+			Priority
 			<select id="Priority">
 				<option value="-2">low
 				<option value="-1">below normal
@@ -763,13 +924,29 @@
 				<option value="1" selected="">above normal
 				<option value="2">high
 			</select>
-			<label for="showScriptErrors"><input id="showScriptErrors" type="checkbox">Show script errors</label>
-			<label for="nologs"><input id="nologs" type="checkbox">No logs</label>
-			<label for="filePatching" id="filePatching_label" style="visibility: hidden"><input id="filePatching" type="checkbox">FP</label>
-			<br /><br />
-			<input type="button" value="Save" onClick="SaveOnClick">
-			<input type="button" value="Load" onClick="LoadOnClick">
+			<input id="showScriptErrors" type="checkbox"><label for="showScriptErrors" title="-showScriptErrors">Show script errors</label>
+			<input id="nologs" type="checkbox"><label for="nologs" title="-nologs">No logs</label>
+			<br />
+			<span id="UserModsTable" style="overflow: auto;"></span>
 		</div>
+		<table width="100%"><tr>
+			<td align="left">
+				<input type="radio" id="exe1" name="exe" value="0" OnClick="exeOnClick" checked /><label for="exe1">Client</label>
+				<input type="radio" id="exe2" name="exe" value="1" OnClick="exeOnClick" /><label for="exe2">Server</label>
+				<input type="radio" id="exe3" name="exe" value="2" OnClick="exeOnClick" /><label for="exe3">Diag</label>
+				<!--<input type="radio" id="exe4" name="exe" value="3" OnClick="exeOnClick" /><label for="exe4">Prof</label>-->
+
+				<input id="headless" type="checkbox" onClick="HeadlessOnClick" title="Headless Client" style="visibility: hidden"><label for="headless" id="headless_label" style="visibility: hidden" title="Headless Client">HC</label>
+				<span id="password_desc" title="Server password" style="visibility: hidden">pass:</span><input type="text" maxlength="200" size="10" id="password" title="Server password" style="visibility: hidden">
+
+				<input type="button" value="Save" onClick="SaveOnClick">
+				<input type="button" value="Load" onClick="LoadOnClick">
+			</td>
+			<td align="right">
+				<input type="button" value="Add" onClick="AddUserOptionOnClick">
+			</td>
+		</tr></table>
+		<span id="UserOptionsTable" style="overflow: auto;"></span>
 	</fieldset>
 </body>
 </html>
